@@ -1,9 +1,13 @@
-import pygame as pg
-import config
 from enum import Enum, auto
+
+import pygame as pg
 import pygame_widgets as pgw
 from pygame_widgets.button import Button
 from pygame_widgets.widget import WidgetHandler
+
+import config
+
+
 class GameState(Enum):
     PLAYING = auto()
     MAIN_MENU = auto()
