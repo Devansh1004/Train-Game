@@ -1,9 +1,10 @@
 import pygame as pg
 from button import button
+from config import FPS, WINDOW_SIZE, MAINMENU_BUTTON_HEIGHT, MAINMENU_BUTTON_WIDTH, MAINMENU_BUTTON_COLOR, MAINMENU_BUTTON_HOVER_COLOR
 
 def main():
     pg.init()
-    screen = pg.display.set_mode(size = (1280, 720), flags = pg.RESIZABLE | pg.SCALED)
+    screen = pg.display.set_mode(size = WINDOW_SIZE, flags = pg.RESIZABLE)
     clock = pg.time.Clock()
     print("STARTING pg")
     running = True
@@ -13,7 +14,7 @@ def main():
                 running = False
       
         pg.display.update()
-        clock.tick(120)
+        clock.tick(FPS)
         
     pg.quit()
     print("EXITED pg")
