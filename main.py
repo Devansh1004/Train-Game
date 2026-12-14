@@ -3,6 +3,7 @@ import config
 from enum import Enum, auto
 import pygame_widgets as pgw
 from pygame_widgets.button import Button
+from pygame_widgets.widget import WidgetHandler
 class GameState(Enum):
     PLAYING = auto()
     MAIN_MENU = auto()
@@ -22,12 +23,24 @@ class Game:
         self.create_main_menu()
         
     def create_main_menu(self):
-        btn_w = int(self.screen.get_width() * config.MAINMENU_BUTTON_WIDTH_MULT)
-        btn_h = int(self.screen.get_width() * config.MAINMENU_BUTTON_HEIGHT_MULT)
-        gap = 20
+        for button in self.buttons:
+            WidgetHandler.removeWidget(button)
+        self.buttons.clear()
+        
+        width = self.screen.get_width()
+        height = self.screen.get_height()
+        btn_w = max(1, int(width * config.MAINMENU_BUTTON_WIDTH_MULT))
+        btn_h = max(1, int(height * config.MAINMENU_BUTTON_HEIGHT_MULT))
+        gap = int(height * config.MAINMENU_BUTTON_GAP_MULT)
+        radius = int(btn_h * config.MAINMENU_BUTTON_RADIUS_MULT)
+        margin = int(min(btn_h, btn_w) * config.MAINMENU_BUTTON_MARGIN_MULT)
+        shadow = int(btn_h * config.MAINMENU_BUTTON_SHADOW_MULT)
+        
         total_height = 3 * btn_h + 2 * gap
+        
         btn_x = (self.screen.get_width() - btn_w) // 2
         btn_y = (self.screen.get_height() - total_height) // 2
+        
         button_data = [
             (
                 "Play",
@@ -55,6 +68,16 @@ class Game:
         for i, data in enumerate(button_data):
 
             text, inactive, hover, pressed, state = data
+            
+            font_size = max(1, int(btn_h * config.MAINMENU_BUTTON_FONTSIZE_MULT * (0.8 if i == 1 else 1)))
+            font = pg.font.SysFont("calibri", font_size)
+            
+            while font.size(text)[0] > btn_w - 2 * margin:
+                if font_size <= 1:
+                    break
+
+                font_size -= 1
+                font = pg.font.SysFont("calibri", font_size)
 
             button = Button(
                 self.screen,
@@ -63,18 +86,18 @@ class Game:
                 btn_w,
                 btn_h,
                 text=text,
-                fontSize=int(
-                    btn_h * config.MAINMENU_BUTTON_FONTSIZE_MULT
-                    * (0.8 if i == 1 else 1)
-                ),
-                margin=20,
-                radius=20,
+                font=font,
+                margin=margin,
+                radius=radius,
                 inactiveColour=inactive,
                 hoverColour=hover,
                 pressedColour=pressed,
-                shadowDistance=10,
+                shadowDistance=shadow,
                 onClick=lambda s=state: self.change_state(s)
             )
+            
+            if self.state != GameState.MAIN_MENU:
+                button.hide()
 
             self.buttons.append(button)
     
@@ -112,6 +135,9 @@ class Game:
             elif event.type == pg.KEYDOWN:
                 if event.key == pg.K_ESCAPE:
                     self.change_state(GameState.MAIN_MENU)
+            elif event.type == pg.VIDEORESIZE:
+                self.screen = pg.display.get_surface()
+                self.create_main_menu()
                 
     def update(self, dt):
         if self.state == GameState.PLAYING:
