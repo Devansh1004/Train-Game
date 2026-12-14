@@ -28,10 +28,10 @@ class BezierCurve:
         return self.curve.length
 
     def point_at(self, t):
-        return pg.Vector2(self.curve.evaluate(t).ravel())
+        return pg.Vector2(*self.curve.evaluate(t).ravel())
 
     def derivative_at(self, t):
-        return pg.Vector2(self.curve.evaluate_hodograph(t).ravel())
+        return pg.Vector2(*self.curve.evaluate_hodograph(t).ravel())
 
     def tangent_at(self, t):
         derivative = self.derivative_at(t)
