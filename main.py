@@ -6,6 +6,8 @@ from pygame_widgets.button import Button
 from pygame_widgets.widget import WidgetHandler
 
 import config
+from camera import Camera
+from grid import Grid
 
 
 class GameState(Enum):
@@ -24,6 +26,9 @@ class Game:
         self.running = True
         self.state = GameState.MAIN_MENU
         self.buttons = []
+        self.camera = Camera(self.screen.get_size())
+        self.grid = Grid()
+        self.debug_font = pg.font.SysFont("consolas", 15)
         self.create_main_menu()
         
     def create_main_menu(self):
@@ -107,6 +112,7 @@ class Game:
     
     def change_state(self, state):
         self.state = state
+        self.camera.dragging = False
         
         for button in self.buttons:
                         button.hide()
@@ -142,6 +148,9 @@ class Game:
             elif event.type == pg.VIDEORESIZE:
                 self.screen = pg.display.get_surface()
                 self.create_main_menu()
+                self.camera.resize(self.screen.get_size())
+            if self.state in (GameState.SCENARIO_BUILDER, GameState.PLAYING):
+                self.camera.handle_event(event)
                 
     def update(self, dt):
         if self.state == GameState.PLAYING:
@@ -149,15 +158,72 @@ class Game:
             pass
         
     def render(self):
-        self.screen.fill("#061036")
+        self.screen.fill(config.WORLD_BACKGROUND_COLOR)
         if self.state == GameState.MAIN_MENU:
             pass
-        elif self.state == GameState.SCENARIO_BUILDER:
-            self.render_text("Scenario Builder")
         elif self.state == GameState.SCENARIO_SELECTION:
             self.render_text("Scenario Selection")
-        elif self.state == GameState.PLAYING:
-            self.render_text("Playing")
+        elif self.state in (GameState.SCENARIO_BUILDER, GameState.PLAYING):
+            self.screen.fill(config.WORLD_BACKGROUND_COLOR)
+            self.grid.draw(self.screen, self.camera)
+            self.draw_test_tracks()
+            self.draw_debug_info()
+            
+    def draw_test_tracks(self):
+        tracks = [
+            ((-500, -50), (500, -50)),
+            ((-500, 50), (500, 50)),
+            ((-200, -50), (-50, 50)),
+            ((50, 50), (200, -50))
+        ]
+        for start, end in tracks:
+            screen_start = self.camera.world_to_screen(start)
+            screen_end = self.camera.world_to_screen(end)
+            pg.draw.line(
+                self.screen,
+                "#495057",
+                screen_start,
+                screen_end,
+                8
+            )
+            
+    def draw_debug_info(self):
+        mouse_screen = pg.mouse.get_pos()
+        mouse_world = self.camera.screen_to_world(
+            mouse_screen
+        )
+        camera_pos = self.camera.position
+        grid_spacing = self.grid.get_spacing(
+            self.camera
+        )
+        info = [
+            f"FPS: {self.clock.get_fps():.1f}",
+            f"Zoom: {self.camera.zoom:.3f} px/m",
+            f"Camera X: {camera_pos.x:.2f} m",
+            f"Camera Y: {camera_pos.y:.2f} m",
+            f"Mouse X: {mouse_world.x:.2f} m",
+            f"Mouse Y: {mouse_world.y:.2f} m",
+            f"Grid: {grid_spacing} m",
+            "",
+            "Scroll: Zoom",
+            "Middle Mouse: Pan",
+            "Home: Reset Camera",
+            "Esc: Main Menu"
+        ]
+
+        y = 10
+
+        for line in info:
+
+            surface = self.debug_font.render(
+                line,
+                True,
+                "#343a40"
+            )
+
+            self.screen.blit(surface, (10, y))
+
+            y += 20
         
     def render_text(self, text):
         width, height = self.screen.get_size()
