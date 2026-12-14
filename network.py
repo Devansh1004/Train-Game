@@ -86,6 +86,9 @@ class RailwayNetwork:
         node_ids = [track.start_node.id, track.end_node.id]
         for node_id in node_ids:
             self.adjacency[node_id].remove(track_id)
-            if not self.adjacency[node_id]:
-                del self.adjacency[node_id]
-                del self.nodes[node_id]
+            self.remove_node_if_unused(node_id)
+
+    def remove_node_if_unused(self, node_id):
+        if not self.adjacency[node_id]:
+            del self.adjacency[node_id]
+            del self.nodes[node_id]

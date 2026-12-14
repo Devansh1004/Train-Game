@@ -6,6 +6,7 @@ import config
 from editor_mode import EditorMode
 from geometry import BezierCurve
 from network import RailwayNetwork
+from track import draw_geometry
 
 
 class ScenarioBuilder:
@@ -23,6 +24,8 @@ class ScenarioBuilder:
         self.preview_geometry = None
 
     def cancel_operation(self):
+        if self.selected_node is not None:
+            self.network.remove_node_if_unused(self.selected_node.id)
         self.selected_node = None
         self.selected_track = None
         self.pending_control_points.clear()
@@ -190,16 +193,6 @@ class ScenarioBuilder:
                 config.CONTROL_POINT_RADIUS_PX,
             )
 
-    def draw_geometry(self, screen, geometry, color):
-        screen_points = [
-            self.camera.world_to_screen(p) for p in geometry.sample_points()
-        ]
-        if len(screen_points) < 2:
-            return
-        physical_width = config.TRACK_GAUGE + 2 * config.RAIL_HEAD_WIDTH
-        width = max(1, round(physical_width * self.camera.zoom))
-        pg.draw.lines(screen, color, False, screen_points, width)
-
     def draw_nodes(self, screen):
         hovered_node = self.get_hovered_node(pg.mouse.get_pos())
         for node in self.network.nodes.values():
@@ -237,7 +230,7 @@ class ScenarioBuilder:
         geometry = self.get_preview_geometry(points)
         if self.mode == EditorMode.BEZIER:
             self.draw_control_polygon(screen, points)
-        self.draw_geometry(screen, geometry, config.TRACK_PREVIEW_COLOR)
+        draw_geometry(screen, self.camera, geometry, config.TRACK_PREVIEW_COLOR)
         self.draw_length_label(screen, geometry)
 
     def draw_selection(self, screen):

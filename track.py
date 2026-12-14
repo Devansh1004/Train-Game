@@ -6,6 +6,19 @@ import config
 from geometry import BezierCurve
 
 
+def draw_geometry(
+    screen,
+    camera,
+    geometry,
+    color,
+    width=config.TRACK_GAUGE + 2 * config.RAIL_HEAD_WIDTH,
+):
+    screen_points = [camera.world_to_screen(p) for p in geometry.sample_points()]
+    pg.draw.lines(
+        screen, color, False, screen_points, max(1, round(width * camera.zoom))
+    )
+
+
 @dataclass
 class Node:
     id: int
@@ -20,7 +33,6 @@ class Track:
         self.control_points = [pg.Vector2(p) for p in (control_points or [])]
         self.gauge = config.TRACK_GAUGE
         self.rail_width = config.RAIL_HEAD_WIDTH
-        self.geometry = BezierCurve([0, 0])
         self.rebuild_geometry()
 
     def rebuild_geometry(self):
@@ -41,9 +53,4 @@ class Track:
 
     def draw(self, screen, camera, color=None):
         color = color or config.TRACK_COLOR
-        points = self.geometry.sample_points()
-        if len(points) < 2:
-            return
-        screen_width = self.outer_width * camera.zoom
-        screen_points = [camera.world_to_screen(p) for p in points]
-        pg.draw.lines(screen, color, False, screen_points, max(1, round(screen_width)))
+        draw_geometry(screen, camera, self.geometry, color, self.outer_width)

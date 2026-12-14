@@ -1,4 +1,5 @@
 from enum import Enum, auto
+from functools import lru_cache
 
 import pygame as pg
 import pygame_widgets as pgw
@@ -207,8 +208,9 @@ class Game:
 
             y += 20
 
-    def render_text(self, text):
-        width, height = self.screen.get_size()
+    @staticmethod
+    @lru_cache(maxsize=1)
+    def fit_font(text, width, height):
         font_size = max(1, int(height * 0.055))
 
         font = pg.font.SysFont("Arial", font_size)
@@ -220,6 +222,10 @@ class Game:
             font_size -= 1
             font = pg.font.SysFont("Arial", font_size)
 
+        return font
+
+    def render_text(self, text):
+        font = self.fit_font(text, *self.screen.get_size())
         surface = font.render(text, True, "#343a40")
         rect = surface.get_rect(center=self.screen.get_rect().center)
         self.screen.blit(surface, rect)

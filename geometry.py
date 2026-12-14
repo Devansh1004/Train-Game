@@ -14,13 +14,10 @@ class BezierCurve:
         self.curve = bezier.Curve(
             np.asfortranarray(nodes), degree=len(self.control_points) - 1
         )
-        self.t_values = np.linspace(0, 1, 1000)
-
-        self.sample_points_var = self.curve.evaluate_multi(self.t_values).T
-
-        segment_lengths = np.linalg.norm(np.diff(self.sample_points_var, axis=0), axis=1)
-
-        self.cumulative_lengths = np.concatenate([[0.0], np.cumsum(segment_lengths)])
+        self.build_arc_length_table()
+        count = 2 if len(self.control_points) == 2 else 200
+        points = self.curve.evaluate_multi(np.linspace(0, 1, count)).T
+        self.points = [pg.Vector2(float(p[0]), float(p[1])) for p in points]
 
     @property
     def degree(self):
@@ -42,9 +39,8 @@ class BezierCurve:
             return pg.Vector2(0, 0)
         return derivative.normalize()
 
-    def sample_points(self, count=200):
-        points = self.curve.evaluate_multi(np.linspace(0, 1, count)).T
-        return [pg.Vector2(float(p[0]), float(p[1])) for p in points]
+    def sample_points(self):
+        return self.points
 
     def build_arc_length_table(self, num_samples=1000):
         self.t_values = np.linspace(0, 1, num_samples)
