@@ -1,6 +1,8 @@
 import pygame as pg
-from config import FPS, WINDOW_SIZE, MAINMENU_BUTTON_HEIGHT, MAINMENU_BUTTON_WIDTH, MAINMENU_BUTTON_COLOR, MAINMENU_BUTTON_HOVER_COLOR
+import config
 from enum import Enum, auto
+import pygame_widgets as pgw
+from pygame_widgets.button import Button
 class GameState(Enum):
     PLAYING = auto()
     MAIN_MENU = auto()
@@ -11,33 +13,94 @@ class GameState(Enum):
 class Game:
     def __init__(self):
         pg.init()
-        self.screen = pg.display.set_mode(size = WINDOW_SIZE, flags = pg.RESIZABLE)
+        self.screen = pg.display.set_mode(size = config.WINDOW_SIZE, flags = pg.RESIZABLE)
         pg.display.set_caption('Railway Simulator')
         self.clock = pg.time.Clock()
         self.running = True
         self.state = GameState.MAIN_MENU
+        self.buttons = []
         self.create_main_menu()
         
     def create_main_menu(self):
-        # TODO
-        pass
+        btn_w = int(self.screen.get_width() * config.MAINMENU_BUTTON_WIDTH_MULT)
+        btn_h = int(self.screen.get_width() * config.MAINMENU_BUTTON_HEIGHT_MULT)
+        gap = 20
+        total_height = 3 * btn_h + 2 * gap
+        btn_x = (self.screen.get_width() - btn_w) // 2
+        btn_y = (self.screen.get_height() - total_height) // 2
+        button_data = [
+            (
+                "Play",
+                "#69db7c",
+                "#b2f2bb",
+                "#40c057",
+                GameState.SCENARIO_SELECTION
+            ),
+            (
+                "Scenario Builder",
+                "#4dabf7",
+                "#a5d8ff",
+                "#228be6",
+                GameState.SCENARIO_BUILDER
+            ),
+            (
+                "Exit",
+                "#ff8787",
+                "#ffc9c9",
+                "#fa5252",
+                GameState.EXIT
+            )
+        ]
+        
+        for i, data in enumerate(button_data):
+
+            text, inactive, hover, pressed, state = data
+
+            button = Button(
+                self.screen,
+                btn_x,
+                btn_y + i * (btn_h + gap),
+                btn_w,
+                btn_h,
+                text=text,
+                fontSize=int(
+                    btn_h * config.MAINMENU_BUTTON_FONTSIZE_MULT
+                    * (0.8 if i == 1 else 1)
+                ),
+                margin=20,
+                radius=20,
+                inactiveColour=inactive,
+                hoverColour=hover,
+                pressedColour=pressed,
+                shadowDistance=10,
+                onClick=lambda s=state: self.change_state(s)
+            )
+
+            self.buttons.append(button)
     
     def change_state(self, state):
         self.state = state
+        
+        for button in self.buttons:
+                        button.hide()
+                        
         if state == GameState.MAIN_MENU:
-            pass
+            for button in self.buttons:
+                button.show()
+                
         elif state == GameState.EXIT:
             self.running = False
     
     def run(self):
         while self.running:
-            dt = self.clock.tick(FPS) / 1000
+            dt = self.clock.tick(config.FPS) / 1000
             events = pg.event.get()
             
             self.handle_events(events)
             self.update(dt)
             self.render()
             
+            pgw.update(events)
             pg.display.update()
         
         pg.quit()
@@ -48,8 +111,7 @@ class Game:
                 self.running = False
             elif event.type == pg.KEYDOWN:
                 if event.key == pg.K_ESCAPE:
-                    # TODO : back to main menu
-                    pass
+                    self.change_state(GameState.MAIN_MENU)
                 
     def update(self, dt):
         if self.state == GameState.PLAYING:
