@@ -143,7 +143,7 @@ class Game:
 
             elif event.type == pg.KEYDOWN:
                 if event.key == pg.K_ESCAPE:
-                    self.scenario_builder.selected_node = None
+                    self.scenario_builder.cancel_operation()
                     self.change_state(GameState.MAIN_MENU)
                     continue
 
@@ -176,7 +176,7 @@ class Game:
 
         elif self.state == GameState.PLAYING:
             self.screen.fill(config.WORLD_BACKGROUND_COLOR)
-            self.grid.draw(self.screen,self.camera)
+            self.grid.draw(self.screen, self.camera)
 
     def draw_debug_info(self):
         mouse_screen = pg.mouse.get_pos()

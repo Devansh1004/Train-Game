@@ -45,10 +45,10 @@ class Camera:
 
     def handle_event(self, event):
         if event.type == pg.MOUSEBUTTONDOWN:
-            if event.button == 1:
+            if event.button == 2:
                 self.dragging = True
         elif event.type == pg.MOUSEBUTTONUP:
-            if event.button == 1:
+            if event.button == 2:
                 self.dragging = False
         elif event.type == pg.MOUSEMOTION:
             if self.dragging:
@@ -57,5 +57,5 @@ class Camera:
             self.zoom_at(pg.mouse.get_pos(), event.y)
         elif event.type == pg.WINDOWFOCUSLOST:
             self.dragging = False
-        elif event.type == pg.KEYDOWN and event.key == pg.K_KP_0:
+        elif event.type == pg.KEYDOWN and event.key == pg.K_HOME:
             self.reset()

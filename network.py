@@ -51,3 +51,41 @@ class RailwayNetwork:
     def draw(self, screen, camera):
         for track in self.tracks.values():
             track.draw(screen, camera)
+
+    @staticmethod
+    def point_segment_distance(point, start, end):
+        point = pg.Vector2(point)
+        start = pg.Vector2(start)
+        end = pg.Vector2(end)
+        segment = end - start
+        length_squared = segment.length_squared()
+        if length_squared == 0:
+            return point.distance_to(start)
+        t = (point - start).dot(segment) / length_squared
+        t = max(0.0, min(1.0, t))
+        closest_point = start + t * segment
+        return point.distance_to(closest_point)
+
+    def find_track_at(self, screen_pos, camera, radius):
+        closest_track = None
+        closest_distance = float("inf")
+        for track in self.tracks.values():
+            points = [camera.world_to_screen(p) for p in track.geometry.sample_points()]
+            hit_radius = max(radius, track.outer_width * camera.zoom / 2)
+            for start, end in zip(points[:-1], points[1:]):
+                distance = self.point_segment_distance(screen_pos, start, end)
+                if distance <= hit_radius and distance < closest_distance:
+                    closest_track = track
+                    closest_distance = distance
+        return closest_track
+
+    def remove_track(self, track_id):
+        if track_id not in self.tracks:
+            return
+        track = self.tracks.pop(track_id)
+        node_ids = [track.start_node.id, track.end_node.id]
+        for node_id in node_ids:
+            self.adjacency[node_id].remove(track_id)
+            if not self.adjacency[node_id]:
+                del self.adjacency[node_id]
+                del self.nodes[node_id]

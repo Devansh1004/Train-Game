@@ -14,6 +14,13 @@ class BezierCurve:
         self.curve = bezier.Curve(
             np.asfortranarray(nodes), degree=len(self.control_points) - 1
         )
+        self.t_values = np.linspace(0, 1, 1000)
+
+        self.sample_points_var = self.curve.evaluate_multi(self.t_values).T
+
+        segment_lengths = np.linalg.norm(np.diff(self.sample_points_var, axis=0), axis=1)
+
+        self.cumulative_lengths = np.concatenate([[0.0], np.cumsum(segment_lengths)])
 
     @property
     def degree(self):
@@ -38,3 +45,28 @@ class BezierCurve:
     def sample_points(self, count=200):
         points = self.curve.evaluate_multi(np.linspace(0, 1, count)).T
         return [pg.Vector2(float(p[0]), float(p[1])) for p in points]
+
+    def build_arc_length_table(self, num_samples=1000):
+        self.t_values = np.linspace(0, 1, num_samples)
+        points = self.curve.evaluate_multi(self.t_values).T
+        segment_lengths = np.linalg.norm(np.diff(points, axis=0), axis=1)
+        self.cumulative_lengths = np.concatenate([[0.0], np.cumsum(segment_lengths)])
+        if self.cumulative_lengths[-1] > 0:
+            self.cumulative_lengths *= self.curve.length / self.cumulative_lengths[-1]
+
+    def t_at_distance(self, distance):
+        distance = np.clip(distance, 0.0, self.cumulative_lengths[-1])
+        return float(np.interp(distance, self.cumulative_lengths, self.t_values))
+
+    def point_at_distance(self, distance):
+        t = self.t_at_distance(distance)
+        point = self.curve.evaluate(t).flatten()
+        return pg.Vector2(point[0], point[1])
+
+    def tangent_at_distance(self, distance):
+        t = self.t_at_distance(distance)
+        derivative = self.curve.evaluate_hodograph(t).flatten()
+        tangent = pg.Vector2(derivative)
+        if tangent.length_squared() > 0:
+            return tangent.normalize()
+        return pg.Vector2(0, 0)
