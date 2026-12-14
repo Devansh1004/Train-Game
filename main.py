@@ -156,7 +156,18 @@ class Game:
             self.render_text("Playing")
         
     def render_text(self, text):
-        font = pg.font.SysFont("Arial", 40)
+        width, height = self.screen.get_size()
+        font_size = max(1, int(height * 0.055))
+        
+        font = pg.font.SysFont("Arial", font_size)
+        
+        while font.size(text)[0] > width * 0.9:
+            if font_size <= 1:
+                break
+
+            font_size -= 1
+            font = pg.font.SysFont("Arial", font_size)
+        
         surface = font.render(text, True, "#343a40")
         rect = surface.get_rect(center=self.screen.get_rect().center)
         self.screen.blit(surface, rect)
