@@ -1,5 +1,4 @@
 import pygame as pg
-from button import button
 from config import FPS, WINDOW_SIZE, MAINMENU_BUTTON_HEIGHT, MAINMENU_BUTTON_WIDTH, MAINMENU_BUTTON_COLOR, MAINMENU_BUTTON_HOVER_COLOR
 
 def main():
