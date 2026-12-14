@@ -1,3 +1,5 @@
+from functools import cached_property
+
 import bezier
 import numpy as np
 import pygame as pg
@@ -26,6 +28,19 @@ class BezierCurve:
     @property
     def length(self):
         return self.curve.length
+
+    @cached_property
+    def min_radius(self):
+        steps = np.diff(self.curve.evaluate_multi(self.t_values).T, axis=0)
+        lengths = np.linalg.norm(steps, axis=1)
+        steps = steps[lengths > 1e-9]
+        a, b = steps[:-1], steps[1:]
+        if np.any(np.sum(a * b, axis=1) < 0):
+            return 0.0
+        cross = np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0])
+        sides = [np.linalg.norm(side, axis=1) for side in (a, b, a + b)]
+        curvature = np.max(2 * cross / np.prod(sides, axis=0), initial=0.0)
+        return 1 / curvature if curvature > 1e-9 else float("inf")
 
     def point_at(self, t):
         return pg.Vector2(*self.curve.evaluate(t).ravel())

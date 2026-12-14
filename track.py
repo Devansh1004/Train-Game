@@ -13,15 +13,28 @@ def draw_geometry(
     color,
     width=config.TRACK_GAUGE + 2 * config.RAIL_HEAD_WIDTH,
 ):
-    screen_points = [camera.world_to_screen(p) for p in geometry.sample_points()]
-    pg.draw.lines(
-        screen, color, False, screen_points, max(1, round(width * camera.zoom))
-    )
+    points = [camera.world_to_screen(p) for p in geometry.sample_points()]
+    half_width = width * camera.zoom / 2
+    normals = []
+    for i in range(len(points)):
+        tangent = points[min(i + 1, len(points) - 1)] - points[max(i - 1, 0)]
+        normal = pg.Vector2(-tangent.y, tangent.x)
+        if normal.length_squared() > 0:
+            normal.normalize_ip()
+        normals.append(normal)
+
+    def outline(offset):
+        left = [p + n * offset for p, n in zip(points, normals)]
+        right = [p - n * offset for p, n in zip(points, normals)]
+        return left + right[::-1]
+
+    pg.draw.polygon(screen, color, outline(max(0, half_width - 0.5)))
+    pg.draw.aalines(screen, color, True, outline(half_width))
 
 
 @dataclass
 class Node:
-    id: int
+    id: int | None
     position: pg.Vector2
 
 

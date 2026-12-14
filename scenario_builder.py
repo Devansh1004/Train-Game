@@ -6,7 +6,7 @@ import config
 from editor_mode import EditorMode
 from geometry import BezierCurve
 from network import RailwayNetwork
-from track import draw_geometry
+from track import Node, draw_geometry
 
 
 class ScenarioBuilder:
@@ -24,7 +24,7 @@ class ScenarioBuilder:
         self.preview_geometry = None
 
     def cancel_operation(self):
-        if self.selected_node is not None:
+        if self.selected_node is not None and self.selected_node.id is not None:
             self.network.remove_node_if_unused(self.selected_node.id)
         self.selected_node = None
         self.selected_track = None
@@ -56,45 +56,170 @@ class ScenarioBuilder:
         hovered_node = self.get_hovered_node(screen_pos)
         if hovered_node is not None:
             return hovered_node.position.copy()
+        hit = self.network.find_track_point(
+            screen_pos, self.camera, config.TRACK_HIT_RADIUS_PX
+        )
+        if hit is not None:
+            track, t = hit
+            return track.geometry.point_at(t)
         world_pos = self.camera.screen_to_world(screen_pos)
         return self.snap_position(world_pos)
 
-    def get_or_create_node(self, screen_pos):
-        node = self.get_hovered_node(screen_pos)
-        if node is not None:
-            return node
-        position = self.get_target_position(screen_pos)
+    def find_node_at_position(self, position):
         for node in self.network.nodes.values():
             if node.position.distance_to(position) < 1e-6:
                 return node
-        return self.network.add_node(position)
+        return None
+
+    def find_track_point_at_position(self, position):
+        hit = self.network.find_track_point(
+            self.camera.world_to_screen(position),
+            self.camera,
+            config.TRACK_HIT_RADIUS_PX,
+        )
+        if hit is None:
+            return None
+        track, t = hit
+        if track.geometry.point_at(t).distance_to(position) > 0.01:
+            return None
+        return hit
+
+    def get_or_create_node(self, position):
+        node = self.find_node_at_position(position)
+        if node is not None:
+            return node
+        hit = self.find_track_point_at_position(position)
+        if hit is None:
+            return self.network.add_node(position)
+        track, t = hit
+        node = self.network.split_track(track.id, t)
+        if node is not None:
+            return node
+        return min(
+            (track.start_node, track.end_node),
+            key=lambda end: end.position.distance_to(position),
+        )
+
+    def leaving_directions(self, position):
+        node = self.find_node_at_position(position)
+        if node is None:
+            hit = self.find_track_point_at_position(position)
+            if hit is None:
+                return []
+            track, t = hit
+            direction = track.geometry.tangent_at(t)
+            return [direction, -direction]
+        directions = []
+        for track in self.network.get_connected_tracks(node.id):
+            t, sign = (0.0, -1) if track.start_node is node else (1.0, 1)
+            directions.append(track.geometry.tangent_at(t) * sign)
+        return directions
+
+    def smooth_from_start(self, position):
+        start = self.selected_node.position
+        directions = self.leaving_directions(start)
+        if not directions:
+            return position
+        offset = position - start
+        direction = max(directions, key=offset.dot)
+        return start + direction * max(0.0, offset.dot(direction))
+
+    def fit_controls(self, target):
+        controls = list(self.pending_control_points)
+        if not controls:
+            return controls
+        start = self.selected_node.position
+        last = controls[-1]
+        start_locked = len(controls) == 1 and self.leaving_directions(start)
+        candidates = []
+        for direction in self.leaving_directions(target):
+            if start_locked:
+                ray = controls[0] - start
+                cross = ray.cross(direction)
+                if abs(cross) < 1e-9:
+                    continue
+                offset = target - start
+                along_ray = offset.cross(direction) / cross
+                along_end = offset.cross(ray) / cross
+                if along_ray > 0 and along_end > 0:
+                    candidates.append(start + ray * along_ray)
+            else:
+                along_end = (last - target).dot(direction)
+                if along_end > 0:
+                    candidates.append(target + direction * along_end)
+        if candidates:
+            controls[-1] = min(candidates, key=last.distance_to)
+        return controls
+
+    def overlaps_straight_track(self, points):
+        geometry = self.get_preview_geometry(points)
+        for t in (0.25, 0.5, 0.75):
+            hit = self.find_track_point_at_position(geometry.point_at(t))
+            if hit is None or hit[0].control_points:
+                return False
+        return True
+
+    def is_allowed(self, controls, target):
+        points = [self.selected_node.position, *controls, target]
+        if self.get_preview_geometry(points).min_radius < config.TRACK_MIN_RADIUS:
+            return False
+        if self.overlaps_straight_track(points):
+            return False
+        directions = self.leaving_directions(target)
+        if not directions:
+            return True
+        arrival = points[-2] - target
+        if arrival.length_squared() == 0:
+            return False
+        arrival = arrival.normalize()
+        return any(arrival.dot(direction) > 1 - 1e-6 for direction in directions)
+
+    def select_start(self, screen_pos):
+        position = self.get_target_position(screen_pos)
+        if self.find_node_at_position(position) is None:
+            if self.find_track_point_at_position(position) is not None:
+                self.selected_node = Node(None, position)
+                return
+        self.selected_node = self.get_or_create_node(position)
 
     def handle_straight_click(self, screen_pos):
         if self.selected_node is None:
-            self.selected_node = self.get_or_create_node(screen_pos)
+            self.select_start(screen_pos)
             return
         self.finish_track(screen_pos)
 
     def handle_bezier_click(self, screen_pos):
         if self.selected_node is None:
-            self.selected_node = self.get_or_create_node(screen_pos)
+            self.select_start(screen_pos)
             return
         position = self.snap_position(self.camera.screen_to_world(screen_pos))
+        if not self.pending_control_points:
+            position = self.smooth_from_start(position)
+            start = self.selected_node.position
+            if position.distance_to(start) < config.TRACK_MIN_LENGTH:
+                return
         self.pending_control_points.append(position)
 
     def finish_track(self, screen_pos):
         if self.selected_node is None:
             return
         target = self.get_target_position(screen_pos)
+        if not self.pending_control_points:
+            target = self.smooth_from_start(target)
         if target.distance_to(self.selected_node.position) < config.TRACK_MIN_LENGTH:
             return
-        end_node = self.get_or_create_node(screen_pos)
+        controls = self.fit_controls(target)
+        if not self.is_allowed(controls, target):
+            return
+        if self.selected_node.id is None:
+            self.selected_node = self.get_or_create_node(self.selected_node.position)
+        end_node = self.get_or_create_node(target)
         if end_node is self.selected_node:
             return
         track = self.network.add_track(
             self.selected_node.id,
             end_node.id,
-            control_points=self.pending_control_points,
+            control_points=controls,
         )
         if track is not None:
             self.selected_node = end_node
@@ -119,12 +244,68 @@ class ScenarioBuilder:
             screen_pos, self.camera, config.TRACK_HIT_RADIUS_PX
         )
 
+    def lock_control_point(self, position):
+        track = self.selected_track
+        points = track.control_points
+        index = self.dragged_control_point
+        nodes = []
+        if index == 0:
+            nodes.append(track.start_node)
+        if index == len(points) - 1:
+            nodes.append(track.end_node)
+        nodes = [
+            node
+            for node in nodes
+            if len(self.network.adjacency[node.id]) > 1
+            and points[index] != node.position
+        ]
+        if not nodes:
+            return position
+        direction = (points[index] - nodes[0].position).normalize()
+        along = (position - nodes[0].position).dot(direction)
+        if along < config.TRACK_MIN_LENGTH:
+            return None
+        locked = nodes[0].position + direction * along
+        for node in nodes[1:]:
+            before = (points[index] - node.position).normalize()
+            after = locked - node.position
+            if after.length_squared() == 0 or after.normalize().dot(before) < 1 - 1e-9:
+                return None
+        return locked
+
+    def limit_control_point(self, position):
+        track = self.selected_track
+        index = self.dragged_control_point
+        old = track.control_points[index]
+        limit = min(config.TRACK_MIN_RADIUS, track.geometry.min_radius)
+
+        def fits(candidate):
+            controls = list(track.control_points)
+            controls[index] = candidate
+            points = [track.start_node.position, *controls, track.end_node.position]
+            return BezierCurve(points).min_radius >= limit
+
+        if fits(position):
+            return position
+        low, high = 0.0, 1.0
+        for _ in range(12):
+            middle = (low + high) / 2
+            if fits(old.lerp(position, middle)):
+                low = middle
+            else:
+                high = middle
+        return old.lerp(position, low)
+
     def move_control_point(self, screen_pos):
         if self.selected_track is None:
             return
         if self.dragged_control_point is None:
             return
         position = self.snap_position(self.camera.screen_to_world(screen_pos))
+        position = self.lock_control_point(position)
+        if position is None:
+            return
+        position = self.limit_control_point(position)
         self.selected_track.control_points[self.dragged_control_point] = position
         self.selected_track.rebuild_geometry()
 
@@ -195,7 +376,10 @@ class ScenarioBuilder:
 
     def draw_nodes(self, screen):
         hovered_node = self.get_hovered_node(pg.mouse.get_pos())
-        for node in self.network.nodes.values():
+        nodes = list(self.network.nodes.values())
+        if self.selected_node is not None and self.selected_node.id is None:
+            nodes.append(self.selected_node)
+        for node in nodes:
             color = config.NODE_COLOR
             if node is self.selected_node:
                 color = config.NODE_SELECTED_COLOR
@@ -216,6 +400,8 @@ class ScenarioBuilder:
         if self.mode == EditorMode.SELECT:
             return
         target = self.get_target_position(pg.mouse.get_pos())
+        if self.selected_node is not None and not self.pending_control_points:
+            target = self.smooth_from_start(target)
         target_screen = self.camera.world_to_screen(target)
         pg.draw.circle(
             screen,
@@ -226,11 +412,19 @@ class ScenarioBuilder:
         )
         if self.selected_node is None:
             return
-        points = [self.selected_node.position, *self.pending_control_points, target]
+        controls = self.fit_controls(target)
+        allowed = self.is_allowed(controls, target)
+        points = [self.selected_node.position, *controls, target]
         geometry = self.get_preview_geometry(points)
         if self.mode == EditorMode.BEZIER:
             self.draw_control_polygon(screen, points)
-        draw_geometry(screen, self.camera, geometry, config.TRACK_PREVIEW_COLOR)
+        if allowed:
+            draw_geometry(screen, self.camera, geometry, config.TRACK_PREVIEW_COLOR)
+        else:
+            overlay = pg.Surface(screen.get_size(), pg.SRCALPHA)
+            overlay.fill((*pg.Color(config.TRACK_INVALID_COLOR)[:3], 0))
+            draw_geometry(overlay, self.camera, geometry, config.TRACK_INVALID_COLOR)
+            screen.blit(overlay, (0, 0))
         self.draw_length_label(screen, geometry)
 
     def draw_selection(self, screen):
