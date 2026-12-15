@@ -203,6 +203,8 @@ class Game:
             "Scroll: Zoom",
             "Home: Reset Camera",
             "Esc: Cancel/Main Menu",
+            f"G: Change Snap ({self.scenario_builder.snap_spacing:g} m)",
+            "Hold Ctrl: Draw parallel track",
         ]
 
         y = 10

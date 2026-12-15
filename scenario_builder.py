@@ -14,6 +14,7 @@ class ScenarioBuilder:
         self.camera = camera
         self.network = RailwayNetwork()
         self.selected_node = None
+        self.snap_spacing = config.GRID_SNAP_OPTIONS[0]
         self.font = pg.font.SysFont("consolas", 14)
 
         self.mode = EditorMode.STRAIGHT
@@ -37,11 +38,10 @@ class ScenarioBuilder:
         self.cancel_operation()
         self.mode = mode
 
-    @staticmethod
-    def snap_position(position):
+    def snap_position(self, position):
         if pg.key.get_mods() & pg.KMOD_SHIFT:
             return position
-        spacing = config.GRID_SNAP_SPACING
+        spacing = self.snap_spacing
         return pg.Vector2(
             math.floor(position.x / spacing + 0.5) * spacing,
             math.floor(position.y / spacing + 0.5) * spacing,
@@ -174,12 +174,29 @@ class ScenarioBuilder:
         arrival = arrival.normalize()
         return any(arrival.dot(direction) > 1 - 1e-6 for direction in directions)
 
+    def lock_parallel(self, target, screen_pos):
+        if self.mode != EditorMode.STRAIGHT or not pg.key.get_mods() & pg.KMOD_CTRL:
+            return target
+        start = self.selected_node.position
+        if self.leaving_directions(start):
+            return target
+        hit = self.network.find_track_point(
+            screen_pos, self.camera, config.PARALLEL_SEARCH_RADIUS_PX
+        )
+        if hit is None:
+            return target
+        track, t = hit
+        direction = track.geometry.tangent_at(t)
+        return start + direction * (target - start).dot(direction)
+
     def select_start(self, screen_pos):
         position = self.get_target_position(screen_pos)
-        if self.find_node_at_position(position) is None:
-            if self.find_track_point_at_position(position) is not None:
-                self.selected_node = Node(None, position)
-                return
+        if (
+            self.find_node_at_position(position) is None
+            and self.find_track_point_at_position(position) is not None
+        ):
+            self.selected_node = Node(None, position)
+            return
         self.selected_node = self.get_or_create_node(position)
 
     def handle_straight_click(self, screen_pos):
@@ -206,6 +223,7 @@ class ScenarioBuilder:
         target = self.get_target_position(screen_pos)
         if not self.pending_control_points:
             target = self.smooth_from_start(target)
+        target = self.lock_parallel(target, screen_pos)
         if target.distance_to(self.selected_node.position) < config.TRACK_MIN_LENGTH:
             return
         controls = self.fit_controls(target)
@@ -316,6 +334,11 @@ class ScenarioBuilder:
             self.change_mode(EditorMode.BEZIER)
         elif event.key == pg.K_3:
             self.change_mode(EditorMode.SELECT)
+        elif event.key == pg.K_g:
+            options = config.GRID_SNAP_OPTIONS
+            self.snap_spacing = options[
+                (options.index(self.snap_spacing) + 1) % len(options)
+            ]
         elif event.key == pg.K_RETURN:
             if self.mode == EditorMode.BEZIER:
                 self.finish_track(pg.mouse.get_pos())
@@ -401,6 +424,7 @@ class ScenarioBuilder:
         target = self.get_target_position(pg.mouse.get_pos())
         if self.selected_node is not None and not self.pending_control_points:
             target = self.smooth_from_start(target)
+            target = self.lock_parallel(target, pg.mouse.get_pos())
         target_screen = self.camera.world_to_screen(target)
         pg.draw.circle(
             screen,
