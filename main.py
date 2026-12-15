@@ -144,8 +144,13 @@ class Game:
 
             elif event.type == pg.KEYDOWN:
                 if event.key == pg.K_ESCAPE:
+                    building = (
+                        self.state == GameState.SCENARIO_BUILDER
+                        and self.scenario_builder.selected_node is not None
+                    )
                     self.scenario_builder.cancel_operation()
-                    self.change_state(GameState.MAIN_MENU)
+                    if not building:
+                        self.change_state(GameState.MAIN_MENU)
                     continue
 
             elif event.type == pg.VIDEORESIZE:
@@ -193,10 +198,11 @@ class Game:
             f"Mouse Y: {mouse_world.y:.2f} m",
             f"Grid: {grid_spacing} m",
             "",
+            "LMB: Draw Tracks",
+            "RMB: Pan",
             "Scroll: Zoom",
-            "Middle Mouse: Pan",
             "Home: Reset Camera",
-            "Esc: Main Menu",
+            "Esc: Cancel/Main Menu",
         ]
 
         y = 10

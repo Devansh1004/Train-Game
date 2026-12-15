@@ -45,10 +45,10 @@ class Camera:
 
     def handle_event(self, event):
         if event.type == pg.MOUSEBUTTONDOWN:
-            if event.button == 2:
+            if event.button == 3:
                 self.dragging = True
         elif event.type == pg.MOUSEBUTTONUP:
-            if event.button == 2:
+            if event.button == 3:
                 self.dragging = False
         elif event.type == pg.MOUSEMOTION:
             if self.dragging:

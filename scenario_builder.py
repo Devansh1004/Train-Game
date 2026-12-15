@@ -320,8 +320,10 @@ class ScenarioBuilder:
             if self.mode == EditorMode.BEZIER:
                 self.finish_track(pg.mouse.get_pos())
         elif event.key == pg.K_BACKSPACE:
-            if self.mode == EditorMode.BEZIER and self.pending_control_points:
+            if self.pending_control_points:
                 self.pending_control_points.pop()
+            elif self.selected_node is not None:
+                self.cancel_operation()
         elif (
             event.key == pg.K_DELETE
             and self.mode == EditorMode.SELECT
@@ -335,9 +337,6 @@ class ScenarioBuilder:
         if event.type == pg.KEYDOWN:
             self.handle_keydown(event)
         elif event.type == pg.MOUSEBUTTONDOWN:
-            if event.button == 3:
-                self.cancel_operation()
-                return
             if event.button != 1:
                 return
             if self.mode == EditorMode.STRAIGHT:
