@@ -1,6 +1,7 @@
 import pygame as pg
 
 import config
+from signals import Signal, signal_pose
 from track import Node, Track
 
 
@@ -9,6 +10,9 @@ class RailwayNetwork:
         self.nodes = {}
         self.tracks = {}
         self.adjacency = {}
+        self.switch_choice = {}
+        self.signals = {}
+        self.next_signal_id = 1
         self.next_node_id = 1
         self.next_track_id = 1
 
@@ -40,10 +44,85 @@ class RailwayNetwork:
         if min(first.length, second.length) < config.TRACK_MIN_LENGTH:
             return None
         node = self.add_node(track.geometry.point_at(t))
-        self.add_track(track.start_node.id, node.id, first.nodes.T[1:-1].tolist())
-        self.add_track(node.id, track.end_node.id, second.nodes.T[1:-1].tolist())
+        cut = track.geometry.distance_at(t)
+        before = self.add_track(
+            track.start_node.id, node.id, first.nodes.T[1:-1].tolist()
+        )
+        after = self.add_track(
+            node.id, track.end_node.id, second.nodes.T[1:-1].tolist()
+        )
+        for signal in self.signals_on(track_id):
+            if signal.distance < cut:
+                signal.track_id = before.id
+            else:
+                signal.track_id = after.id
+                signal.distance -= cut
         self.remove_track(track_id)
         return node
+
+    def signals_on(self, track_id):
+        return [s for s in self.signals.values() if s.track_id == track_id]
+
+    def add_signal(self, track_id, distance, direction):
+        signal = Signal(self.next_signal_id, track_id, distance, direction)
+        self.signals[signal.id] = signal
+        self.next_signal_id += 1
+        return signal
+
+    def first_signal_ahead(self, track, direction, after=None):
+        ahead = [
+            s
+            for s in self.signals_on(track.id)
+            if s.direction == direction
+            and (after is None or (s.distance - after) * direction > 0)
+        ]
+        return min(ahead, key=lambda s: s.distance * direction, default=None)
+
+    def next_signal(self, signal):
+        track, direction = self.tracks[signal.track_id], signal.direction
+        found = self.first_signal_ahead(track, direction, signal.distance)
+        seen = set()
+        while found is None:
+            if (track.id, direction) in seen:
+                return None
+            seen.add((track.id, direction))
+            node = track.end_node if direction == 1 else track.start_node
+            arriving = self.leaving_direction(track, node)
+            exits = [
+                t
+                for t in self.get_connected_tracks(node.id)
+                if t is not track
+                and self.leaving_direction(t, node).dot(arriving) < -1 + 1e-6
+            ]
+            if not exits:
+                return None
+            group = next((g for g in self.switch_groups(node) if exits[0] in g), None)
+            track = self.selected_out_track(node, group) if group else exits[0]
+            direction = 1 if track.start_node is node else -1
+            found = self.first_signal_ahead(track, direction)
+        return found
+
+    def signal_aspect(self, signal, depth=0):
+        if signal.stop:
+            return "red"
+        if depth >= 3:
+            return "green"
+        following = self.next_signal(signal)
+        if following is None:
+            return "yellow"
+        return {"red": "yellow", "yellow": "double_yellow"}.get(
+            self.signal_aspect(following, depth + 1), "green"
+        )
+
+    def find_signal_at(self, screen_pos, camera, radius):
+        screen_pos = pg.Vector2(screen_pos)
+        closest, closest_distance = None, radius
+        for signal in self.signals.values():
+            base, _ = signal_pose(camera, self.tracks[signal.track_id], signal)
+            distance = base.distance_to(screen_pos)
+            if distance <= closest_distance:
+                closest, closest_distance = signal, distance
+        return closest
 
     def get_connected_tracks(self, node_id):
         return [self.tracks[track_id] for track_id in self.adjacency[node_id]]
@@ -70,6 +149,27 @@ class RailwayNetwork:
                 for track in self.get_connected_tracks(node_id)
             ]
         )
+
+    def switch_groups(self, node):
+        groups = []
+        for track in sorted(self.get_connected_tracks(node.id), key=lambda t: t.id):
+            direction = self.leaving_direction(track, node)
+            for group in groups:
+                if direction.dot(group[0][1]) > 1 - 1e-6:
+                    group.append((track, direction))
+                    break
+            else:
+                groups.append([(track, direction)])
+        return [[track for track, _ in group] for group in groups if len(group) > 1]
+
+    def selected_out_track(self, node, group):
+        chosen = self.switch_choice.get((node.id, group[0].id))
+        return next((track for track in group if track.id == chosen), group[0])
+
+    def cycle_switch(self, node, group):
+        current = group.index(self.selected_out_track(node, group))
+        following = group[(current + 1) % len(group)]
+        self.switch_choice[(node.id, group[0].id)] = following.id
 
     def node_motion_line(self, node):
         line = None
@@ -149,6 +249,8 @@ class RailwayNetwork:
             track = self.tracks[track_id]
             if other in (track.start_node, track.end_node):
                 del self.tracks[track_id]
+                for signal in self.signals_on(track_id):
+                    del self.signals[signal.id]
                 self.adjacency[other.id].remove(track_id)
                 continue
             if track.start_node is node:
@@ -223,6 +325,8 @@ class RailwayNetwork:
         if track_id not in self.tracks:
             return
         track = self.tracks.pop(track_id)
+        for signal in self.signals_on(track_id):
+            del self.signals[signal.id]
         node_ids = [track.start_node.id, track.end_node.id]
         for node_id in node_ids:
             self.adjacency[node_id].remove(track_id)

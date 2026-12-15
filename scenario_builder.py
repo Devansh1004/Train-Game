@@ -6,6 +6,7 @@ import config
 from editor_mode import EditorMode
 from geometry import BezierCurve, smooth_controls
 from network import RailwayNetwork
+from signals import Signal, draw_signal
 from track import Node, draw_geometry
 
 
@@ -19,6 +20,7 @@ class ScenarioBuilder:
 
         self.mode = EditorMode.STRAIGHT
         self.selected_track = None
+        self.selected_signal = None
         self.pending_control_points = []
         self.end_point_mode = False
         self.start_direction = None
@@ -40,6 +42,7 @@ class ScenarioBuilder:
             self.network.remove_node_if_unused(self.selected_node.id)
         self.selected_node = None
         self.selected_track = None
+        self.selected_signal = None
         self.pending_control_points.clear()
         self.start_direction = None
         self.dragged_control_point = None
@@ -305,13 +308,55 @@ class ScenarioBuilder:
         if index is not None:
             self.dragged_control_point = index
             return
+        arrow = self.find_switch_arrow(screen_pos)
+        if arrow is not None:
+            self.network.cycle_switch(*arrow)
+            return
         node = self.get_hovered_node(screen_pos)
         if node is not None:
             self.begin_node_drag(node)
             return
+        signal = self.network.find_signal_at(
+            screen_pos, self.camera, config.SIGNAL_HIT_RADIUS_PX
+        )
+        if signal is not None:
+            signal.stop = not signal.stop
+            self.selected_signal = signal
+            self.selected_track = None
+            return
+        self.selected_signal = None
         self.selected_track = self.network.find_track_at(
             screen_pos, self.camera, config.TRACK_HIT_RADIUS_PX
         )
+
+    def signal_placement(self, screen_pos):
+        hit = self.network.find_track_point(
+            screen_pos, self.camera, config.SIGNAL_PLACE_RADIUS_PX
+        )
+        if hit is None:
+            return None
+        track, t = hit
+        point = track.geometry.point_at(t)
+        forward = track.geometry.tangent_at(t)
+        left = pg.Vector2(forward.y, -forward.x)
+        cursor = self.camera.screen_to_world(screen_pos)
+        direction = 1 if (cursor - point).dot(left) >= 0 else -1
+        step = self.snap_spacing
+        distance = round(track.geometry.distance_at(t) / step) * step
+        distance = min(
+            max(distance, config.TRACK_MIN_LENGTH),
+            track.length - config.TRACK_MIN_LENGTH,
+        )
+        for other in self.network.signals_on(track.id):
+            if other.direction == direction and abs(other.distance - distance) < 3:
+                return None
+        return track, distance, direction
+
+    def handle_signal_click(self, screen_pos):
+        placement = self.signal_placement(screen_pos)
+        if placement is not None:
+            track, distance, direction = placement
+            self.network.add_signal(track.id, distance, direction)
 
     def begin_node_drag(self, node):
         tracks = self.network.get_connected_tracks(node.id)
@@ -462,8 +507,10 @@ class ScenarioBuilder:
                 self.end_point_mode = not self.end_point_mode
             else:
                 self.change_mode(EditorMode.BEZIER)
-        elif event.key == pg.K_3:
+        elif event.key == pg.K_v:
             self.change_mode(EditorMode.SELECT)
+        elif event.key == pg.K_s:
+            self.change_mode(EditorMode.SIGNAL)
         elif event.key == pg.K_g:
             options = config.GRID_SNAP_OPTIONS
             self.snap_spacing = options[
@@ -479,14 +526,14 @@ class ScenarioBuilder:
                 self.start_direction = None
             elif self.selected_node is not None:
                 self.cancel_operation()
-        elif (
-            event.key == pg.K_DELETE
-            and self.mode == EditorMode.SELECT
-            and self.selected_track is not None
-        ):
-            self.network.remove_track(self.selected_track.id)
-            self.selected_track = None
-            self.dragged_control_point = None
+        elif event.key == pg.K_DELETE and self.mode == EditorMode.SELECT:
+            if self.selected_signal is not None:
+                del self.network.signals[self.selected_signal.id]
+                self.selected_signal = None
+            elif self.selected_track is not None:
+                self.network.remove_track(self.selected_track.id)
+                self.selected_track = None
+                self.dragged_control_point = None
 
     def handle_event(self, event):
         if event.type == pg.KEYDOWN:
@@ -502,6 +549,8 @@ class ScenarioBuilder:
                 self.handle_bezier_click(event.pos)
             elif self.mode == EditorMode.SELECT:
                 self.handle_selection_click(event.pos)
+            elif self.mode == EditorMode.SIGNAL:
+                self.handle_signal_click(event.pos)
         elif event.type == pg.MOUSEMOTION:
             if self.mode == EditorMode.SELECT:
                 self.move_control_point(event.pos)
@@ -533,6 +582,76 @@ class ScenarioBuilder:
                 position,
                 config.CONTROL_POINT_RADIUS_PX,
             )
+
+    def draw_switch_path(self, screen, node, track):
+        length = track.length
+        reach = min(config.SWITCH_PATH_LENGTH, length)
+        points = []
+        for i in range(25):
+            distance = reach * i / 24
+            if track.start_node is not node:
+                distance = length - distance
+            point = track.geometry.point_at_distance(distance)
+            points.append(self.camera.world_to_screen(point))
+        width = max(2, round(0.6 * self.camera.zoom))
+        pg.draw.lines(screen, config.SWITCH_PATH_COLOR, False, points, width)
+
+    def find_switch_arrow(self, screen_pos):
+        point = pg.Vector2(screen_pos)
+        length = config.SWITCH_ARROW_LENGTH_PX
+        for node in self.network.nodes.values():
+            base = self.camera.world_to_screen(node.position)
+            for group in self.network.switch_groups(node):
+                track = self.network.selected_out_track(node, group)
+                direction = -self.network.leaving_direction(track, node)
+                along = (point - base).dot(direction)
+                if not 10 <= along <= length:
+                    continue
+                if abs((point - base).cross(direction)) <= 8:
+                    return node, group
+        return None
+
+    def draw_switch_arrow(self, screen, node, track):
+        direction = -self.network.leaving_direction(track, node)
+        if direction.length_squared() == 0:
+            return
+        side = pg.Vector2(-direction.y, direction.x)
+        base = self.camera.world_to_screen(node.position)
+        length = config.SWITCH_ARROW_LENGTH_PX
+        neck = base + direction * (length - 14)
+        outline = [
+            base + direction * 6 + side * 3,
+            neck + side * 3,
+            neck + side * 8,
+            base + direction * length,
+            neck - side * 8,
+            neck - side * 3,
+            base + direction * 6 - side * 3,
+        ]
+        pg.draw.polygon(screen, config.SWITCH_ARROW_COLOR, outline)
+        pg.draw.aalines(screen, config.SWITCH_ARROW_COLOR, True, outline)
+
+    def draw_switches(self, screen):
+        for node in self.network.nodes.values():
+            for group in self.network.switch_groups(node):
+                track = self.network.selected_out_track(node, group)
+                self.draw_switch_path(screen, node, track)
+                self.draw_switch_arrow(screen, node, track)
+
+    def draw_signals(self, screen):
+        for signal in self.network.signals.values():
+            track = self.network.tracks[signal.track_id]
+            aspect = self.network.signal_aspect(signal)
+            selected = signal is self.selected_signal
+            draw_signal(screen, self.camera, track, signal, aspect, selected)
+
+    def draw_signal_preview(self, screen):
+        placement = self.signal_placement(pg.mouse.get_pos())
+        if placement is None:
+            return
+        track, distance, direction = placement
+        ghost = Signal(0, track.id, distance, direction)
+        draw_signal(screen, self.camera, track, ghost, "green", alpha=140)
 
     def draw_nodes(self, screen):
         hovered_node = self.get_hovered_node(pg.mouse.get_pos())
@@ -619,7 +738,8 @@ class ScenarioBuilder:
             "",
             "1: Straight",
             "2: Bezier",
-            "3: Select",
+            "V: Select",
+            "S: Add Signal",
         ]
         if self.mode == EditorMode.BEZIER and not self.end_point_mode:
             lines.extend(
@@ -653,7 +773,11 @@ class ScenarioBuilder:
         self.network.draw(screen, self.camera)
         if self.mode == EditorMode.SELECT:
             self.draw_selection(screen)
+        elif self.mode == EditorMode.SIGNAL:
+            self.draw_signal_preview(screen)
         else:
             self.draw_preview(screen)
+        self.draw_switches(screen)
+        self.draw_signals(screen)
         self.draw_nodes(screen)
         self.draw_editor_info(screen)

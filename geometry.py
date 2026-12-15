@@ -43,6 +43,9 @@ class BezierCurve:
         curvature = np.max(2 * cross / np.prod(sides, axis=0), initial=0.0)
         return 1 / curvature if curvature > 1e-9 else float("inf")
 
+    def distance_at(self, t):
+        return float(np.interp(t, self.t_values, self.cumulative_lengths))
+
     def point_at(self, t):
         return pg.Vector2(*self.curve.evaluate(t).ravel())
 
@@ -78,7 +81,7 @@ class BezierCurve:
     def tangent_at_distance(self, distance):
         t = self.t_at_distance(distance)
         derivative = self.curve.evaluate_hodograph(t).flatten()
-        tangent = pg.Vector2(derivative)
+        tangent = pg.Vector2(*derivative)
         if tangent.length_squared() > 0:
             return tangent.normalize()
         return pg.Vector2(0, 0)
