@@ -13,8 +13,18 @@ def draw_geometry(
     color,
     width=config.TRACK_GAUGE + 2 * config.RAIL_HEAD_WIDTH,
 ):
-    points = [camera.world_to_screen(p) for p in geometry.sample_points()]
     half_width = width * camera.zoom / 2
+    hull = [camera.world_to_screen(p) for p in geometry.control_points]
+    margin = half_width + 1
+    screen_width, screen_height = screen.get_size()
+    if (
+        max(p.x for p in hull) < -margin
+        or min(p.x for p in hull) > screen_width + margin
+        or max(p.y for p in hull) < -margin
+        or min(p.y for p in hull) > screen_height + margin
+    ):
+        return
+    points = [camera.world_to_screen(p) for p in geometry.sample_points()]
     normals = []
     for i in range(len(points)):
         tangent = points[min(i + 1, len(points) - 1)] - points[max(i - 1, 0)]
