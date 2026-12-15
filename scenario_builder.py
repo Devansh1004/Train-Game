@@ -23,6 +23,11 @@ class ScenarioBuilder:
         self.end_point_mode = False
         self.start_direction = None
         self.dragged_control_point = None
+        self.dragged_node = None
+        self.drag_limits = {}
+        self.drag_enforce = []
+        self.drag_origin = None
+        self.merge_target = None
         self.preview_key = None
         self.preview_geometry = None
 
@@ -38,6 +43,10 @@ class ScenarioBuilder:
         self.pending_control_points.clear()
         self.start_direction = None
         self.dragged_control_point = None
+        if self.dragged_node is not None:
+            self.network.move_node(self.dragged_node, self.drag_origin)
+        self.dragged_node = None
+        self.merge_target = None
         self.preview_key = None
         self.preview_geometry = None
 
@@ -116,11 +125,10 @@ class ScenarioBuilder:
             track, t = hit
             direction = track.geometry.tangent_at(t)
             return [direction, -direction]
-        directions = []
-        for track in self.network.get_connected_tracks(node.id):
-            t, sign = (0.0, -1) if track.start_node is node else (1.0, 1)
-            directions.append(track.geometry.tangent_at(t) * sign)
-        return directions
+        return [
+            self.network.leaving_direction(track, node)
+            for track in self.network.get_connected_tracks(node.id)
+        ]
 
     def smooth_from_start(self, position):
         start = self.selected_node.position
@@ -297,9 +305,88 @@ class ScenarioBuilder:
         if index is not None:
             self.dragged_control_point = index
             return
+        node = self.get_hovered_node(screen_pos)
+        if node is not None:
+            self.begin_node_drag(node)
+            return
         self.selected_track = self.network.find_track_at(
             screen_pos, self.camera, config.TRACK_HIT_RADIUS_PX
         )
+
+    def begin_node_drag(self, node):
+        tracks = self.network.get_connected_tracks(node.id)
+        self.dragged_node = node
+        self.drag_origin = node.position.copy()
+        self.merge_target = None
+        self.drag_limits = {
+            track.id: min(config.TRACK_MIN_RADIUS, track.geometry.min_radius)
+            for track in tracks
+        }
+        affected = {node.id}
+        for track in tracks:
+            affected |= {track.start_node.id, track.end_node.id}
+        self.drag_enforce = [i for i in affected if self.network.node_is_smooth(i)]
+
+    def find_merge_target(self, screen_pos):
+        node = self.dragged_node
+        other = self.network.find_node_at(
+            screen_pos, self.camera, config.NODE_HIT_RADIUS_PX, exclude=node
+        )
+        if other is None:
+            return None
+        old = node.position.copy()
+        self.network.move_node(node, other.position)
+        if self.network.merge_is_valid(
+            node, other, self.drag_limits, self.drag_enforce
+        ):
+            return other
+        self.network.move_node(node, old)
+        return None
+
+    def finish_node_drag(self):
+        node, other = self.dragged_node, self.merge_target
+        self.dragged_node = None
+        self.merge_target = None
+        if node is None or other is None:
+            return
+        track = self.selected_track
+        if (
+            track is not None
+            and track.start_node in (node, other)
+            and track.end_node in (node, other)
+        ):
+            self.selected_track = None
+        self.network.merge_nodes(node, other)
+
+    def drag_node(self, screen_pos):
+        node = self.dragged_node
+        self.merge_target = self.find_merge_target(screen_pos)
+        if self.merge_target is not None:
+            return
+        target = self.snap_position(self.camera.screen_to_world(screen_pos))
+        target = self.network.project_node_position(node, target)
+        old = node.position.copy()
+
+        def fits(position):
+            self.network.move_node(node, position)
+            if any(
+                other is not node
+                and other.position.distance_to(position) < config.TRACK_MIN_LENGTH
+                for other in self.network.nodes.values()
+            ):
+                return False
+            return self.network.move_is_valid(node, self.drag_limits, self.drag_enforce)
+
+        if fits(target):
+            return
+        low, high = 0.0, 1.0
+        for _ in range(12):
+            middle = (low + high) / 2
+            if fits(old.lerp(target, middle)):
+                low = middle
+            else:
+                high = middle
+        self.network.move_node(node, old.lerp(target, low))
 
     def lock_control_point(self, position):
         track = self.selected_track
@@ -418,11 +505,15 @@ class ScenarioBuilder:
         elif event.type == pg.MOUSEMOTION:
             if self.mode == EditorMode.SELECT:
                 self.move_control_point(event.pos)
+                if self.dragged_node is not None:
+                    self.drag_node(event.pos)
         elif event.type == pg.MOUSEBUTTONUP:
             if event.button == 1:
                 self.dragged_control_point = None
+                self.finish_node_drag()
         elif event.type == pg.WINDOWFOCUSLOST:
             self.dragged_control_point = None
+            self.finish_node_drag()
 
     def get_preview_geometry(self, points):
         key = tuple((float(p[0]), float(p[1])) for p in points)

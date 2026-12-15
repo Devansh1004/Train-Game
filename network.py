@@ -48,11 +48,126 @@ class RailwayNetwork:
     def get_connected_tracks(self, node_id):
         return [self.tracks[track_id] for track_id in self.adjacency[node_id]]
 
-    def find_node_at(self, screen_pos, camera, radius):
+    @staticmethod
+    def leaving_direction(track, node):
+        t, sign = (0.0, -1) if track.start_node is node else (1.0, 1)
+        return track.geometry.tangent_at(t) * sign
+
+    @staticmethod
+    def directions_are_smooth(directions):
+        if len(directions) < 2:
+            return True
+        return all(
+            any(d.dot(o) < -1 + 1e-6 for o in directions if o is not d)
+            for d in directions
+        )
+
+    def node_is_smooth(self, node_id):
+        node = self.nodes[node_id]
+        return self.directions_are_smooth(
+            [
+                self.leaving_direction(track, node)
+                for track in self.get_connected_tracks(node_id)
+            ]
+        )
+
+    def node_motion_line(self, node):
+        line = None
+        node_joined = len(self.adjacency[node.id]) > 1
+        for track in self.get_connected_tracks(node.id):
+            far = track.end_node if track.start_node is node else track.start_node
+            far_joined = len(self.adjacency[far.id]) > 1
+            handles = len(track.control_points)
+            if handles == 0 and (far_joined or node_joined):
+                candidate = (far.position, node.position - far.position)
+            elif handles == 1 and far_joined:
+                candidate = (node.position, track.control_points[0] - far.position)
+            else:
+                continue
+            if candidate[1].length_squared() == 0:
+                continue
+            if line is None:
+                line = candidate
+                continue
+            first, second = line[1].normalize(), candidate[1].normalize()
+            offset = candidate[0] - line[0]
+            if abs(first.cross(second)) > 1e-9 or abs(offset.cross(first)) > 1e-6:
+                return node.position, pg.Vector2()
+        return line
+
+    def project_node_position(self, node, target):
+        line = self.node_motion_line(node)
+        if line is None:
+            return target
+        origin, direction = line
+        if direction.length_squared() == 0:
+            return node.position.copy()
+        direction = direction.normalize()
+        return origin + direction * (target - origin).dot(direction)
+
+    def move_node(self, node, position):
+        delta = position - node.position
+        tracks = self.get_connected_tracks(node.id)
+        for track in tracks:
+            if track.control_points:
+                index = 0 if track.start_node is node else -1
+                track.control_points[index] = track.control_points[index] + delta
+        node.position = pg.Vector2(position)
+        for track in tracks:
+            track.rebuild_geometry()
+
+    def move_is_valid(self, node, limits, enforce):
+        for track in self.get_connected_tracks(node.id):
+            if track.length < config.TRACK_MIN_LENGTH:
+                return False
+            if track.geometry.min_radius < limits[track.id]:
+                return False
+        return all(self.node_is_smooth(node_id) for node_id in enforce)
+
+    def merge_is_valid(self, node, other, limits, enforce):
+        directions = []
+        for keep, gone in ((node, other), (other, node)):
+            for track in self.get_connected_tracks(keep.id):
+                if gone in (track.start_node, track.end_node):
+                    continue
+                if keep is node and (
+                    track.length < config.TRACK_MIN_LENGTH
+                    or track.geometry.min_radius < limits[track.id]
+                ):
+                    return False
+                directions.append(self.leaving_direction(track, keep))
+        if not self.directions_are_smooth(directions):
+            return False
+        return all(
+            self.node_is_smooth(node_id)
+            for node_id in enforce
+            if node_id not in (node.id, other.id)
+        )
+
+    def merge_nodes(self, node, other):
+        for track_id in list(self.adjacency[node.id]):
+            track = self.tracks[track_id]
+            if other in (track.start_node, track.end_node):
+                del self.tracks[track_id]
+                self.adjacency[other.id].remove(track_id)
+                continue
+            if track.start_node is node:
+                track.start_node = other
+            else:
+                track.end_node = other
+            self.adjacency[other.id].append(track_id)
+            track.rebuild_geometry()
+        del self.adjacency[node.id]
+        del self.nodes[node.id]
+        self.remove_node_if_unused(other.id)
+
+    def find_node_at(self, screen_pos, camera, radius, exclude=None):
         closest_node = None
         closest_distance = radius
         screen_pos = pg.Vector2(screen_pos)
         for node in self.nodes.values():
+            if node is exclude:
+                continue
             node_screen = camera.world_to_screen(node.position)
             distance = node_screen.distance_to(screen_pos)
             if distance <= closest_distance:
