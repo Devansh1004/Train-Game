@@ -4,7 +4,7 @@ import pygame as pg
 
 import config
 from editor_mode import EditorMode
-from geometry import BezierCurve
+from geometry import BezierCurve, smooth_controls
 from network import RailwayNetwork
 from track import Node, draw_geometry
 
@@ -20,9 +20,15 @@ class ScenarioBuilder:
         self.mode = EditorMode.STRAIGHT
         self.selected_track = None
         self.pending_control_points = []
+        self.end_point_mode = False
+        self.start_direction = None
         self.dragged_control_point = None
         self.preview_key = None
         self.preview_geometry = None
+
+    @property
+    def end_point_active(self):
+        return self.mode == EditorMode.BEZIER and self.end_point_mode
 
     def cancel_operation(self):
         if self.selected_node is not None and self.selected_node.id is not None:
@@ -30,6 +36,7 @@ class ScenarioBuilder:
         self.selected_node = None
         self.selected_track = None
         self.pending_control_points.clear()
+        self.start_direction = None
         self.dragged_control_point = None
         self.preview_key = None
         self.preview_geometry = None
@@ -189,6 +196,26 @@ class ScenarioBuilder:
         direction = track.geometry.tangent_at(t)
         return start + direction * (target - start).dot(direction)
 
+    def start_directions(self):
+        directions = self.leaving_directions(self.selected_node.position)
+        if directions or self.start_direction is None:
+            return directions
+        return [self.start_direction]
+
+    def end_point_controls(self, target):
+        return smooth_controls(
+            self.selected_node.position,
+            target,
+            self.start_directions(),
+            self.leaving_directions(target),
+            config.TRACK_MIN_RADIUS,
+        )
+
+    def plan_controls(self, target):
+        if self.end_point_active:
+            return self.end_point_controls(target)
+        return self.fit_controls(target)
+
     def select_start(self, screen_pos):
         position = self.get_target_position(screen_pos)
         if (
@@ -217,17 +244,28 @@ class ScenarioBuilder:
                 return
         self.pending_control_points.append(position)
 
+    def handle_end_point_click(self, screen_pos):
+        if self.selected_node is None:
+            self.select_start(screen_pos)
+            return
+        if not self.start_directions():
+            offset = self.get_target_position(screen_pos) - self.selected_node.position
+            if offset.length() >= config.TRACK_MIN_LENGTH:
+                self.start_direction = offset.normalize()
+            return
+        self.finish_track(screen_pos)
+
     def finish_track(self, screen_pos):
         if self.selected_node is None:
             return
         target = self.get_target_position(screen_pos)
-        if not self.pending_control_points:
+        if not self.pending_control_points and not self.end_point_active:
             target = self.smooth_from_start(target)
         target = self.lock_parallel(target, screen_pos)
         if target.distance_to(self.selected_node.position) < config.TRACK_MIN_LENGTH:
             return
-        controls = self.fit_controls(target)
-        if not self.is_allowed(controls, target):
+        controls = self.plan_controls(target)
+        if controls is None or not self.is_allowed(controls, target):
             return
         if self.selected_node.id is None:
             self.selected_node = self.get_or_create_node(self.selected_node.position)
@@ -242,6 +280,7 @@ class ScenarioBuilder:
         if track is not None:
             self.selected_node = end_node
             self.pending_control_points.clear()
+            self.start_direction = None
 
     def find_control_point(self, screen_pos):
         if self.selected_track is None:
@@ -331,7 +370,11 @@ class ScenarioBuilder:
         if event.key == pg.K_1:
             self.change_mode(EditorMode.STRAIGHT)
         elif event.key == pg.K_2:
-            self.change_mode(EditorMode.BEZIER)
+            if self.mode == EditorMode.BEZIER:
+                self.cancel_operation()
+                self.end_point_mode = not self.end_point_mode
+            else:
+                self.change_mode(EditorMode.BEZIER)
         elif event.key == pg.K_3:
             self.change_mode(EditorMode.SELECT)
         elif event.key == pg.K_g:
@@ -340,11 +383,13 @@ class ScenarioBuilder:
                 (options.index(self.snap_spacing) + 1) % len(options)
             ]
         elif event.key == pg.K_RETURN:
-            if self.mode == EditorMode.BEZIER:
+            if self.mode == EditorMode.BEZIER and not self.end_point_mode:
                 self.finish_track(pg.mouse.get_pos())
         elif event.key == pg.K_BACKSPACE:
             if self.pending_control_points:
                 self.pending_control_points.pop()
+            elif self.start_direction is not None:
+                self.start_direction = None
             elif self.selected_node is not None:
                 self.cancel_operation()
         elif (
@@ -364,6 +409,8 @@ class ScenarioBuilder:
                 return
             if self.mode == EditorMode.STRAIGHT:
                 self.handle_straight_click(event.pos)
+            elif self.mode == EditorMode.BEZIER and self.end_point_mode:
+                self.handle_end_point_click(event.pos)
             elif self.mode == EditorMode.BEZIER:
                 self.handle_bezier_click(event.pos)
             elif self.mode == EditorMode.SELECT:
@@ -422,8 +469,9 @@ class ScenarioBuilder:
         if self.mode == EditorMode.SELECT:
             return
         target = self.get_target_position(pg.mouse.get_pos())
-        if self.selected_node is not None and not self.pending_control_points:
-            target = self.smooth_from_start(target)
+        if self.selected_node is not None and not self.end_point_active:
+            if not self.pending_control_points:
+                target = self.smooth_from_start(target)
             target = self.lock_parallel(target, pg.mouse.get_pos())
         target_screen = self.camera.world_to_screen(target)
         pg.draw.circle(
@@ -435,11 +483,15 @@ class ScenarioBuilder:
         )
         if self.selected_node is None:
             return
-        controls = self.fit_controls(target)
-        allowed = self.is_allowed(controls, target)
+        if self.end_point_active and not self.start_directions():
+            controls, allowed = [], True
+        else:
+            controls = self.plan_controls(target)
+            allowed = controls is not None and self.is_allowed(controls, target)
+            controls = controls or []
         points = [self.selected_node.position, *controls, target]
         geometry = self.get_preview_geometry(points)
-        if self.mode == EditorMode.BEZIER:
+        if self.mode == EditorMode.BEZIER and not self.end_point_mode:
             self.draw_control_polygon(screen, points)
         if allowed:
             draw_geometry(screen, self.camera, geometry, config.TRACK_PREVIEW_COLOR)
@@ -464,8 +516,13 @@ class ScenarioBuilder:
         self.draw_length_label(screen, track.geometry)
 
     def draw_editor_info(self, screen):
+        title = f"Tool: {self.mode.name}"
+        if self.mode == EditorMode.BEZIER:
+            title = "Curved Track : " + (
+                "End Point Mode" if self.end_point_mode else "Bezier Mode"
+            )
         lines = [
-            f"Tool: {self.mode.name}",
+            title,
             f"Nodes: {len(self.network.nodes)}",
             f"Tracks: {len(self.network.tracks)}",
             "",
@@ -473,7 +530,7 @@ class ScenarioBuilder:
             "2: Bezier",
             "3: Select",
         ]
-        if self.mode == EditorMode.BEZIER:
+        if self.mode == EditorMode.BEZIER and not self.end_point_mode:
             lines.extend(
                 [
                     "",

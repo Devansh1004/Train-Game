@@ -1,3 +1,4 @@
+import math
 from functools import cached_property
 
 import bezier
@@ -81,3 +82,57 @@ class BezierCurve:
         if tangent.length_squared() > 0:
             return tangent.normalize()
         return pg.Vector2(0, 0)
+
+
+def arc_controls(start, direction, end):
+    chord = end - start
+    length = chord.length()
+    if length == 0:
+        return None
+    cross = direction.cross(chord)
+    angle = math.atan2(abs(cross), direction.dot(chord))
+    if angle > math.pi / 3:
+        return None
+    if angle < 1e-9:
+        return []
+    sweep = 2 * angle
+    handle = 4 / 3 * math.tan(sweep / 4) * length / (2 * math.sin(angle))
+    exit_direction = direction.rotate_rad(math.copysign(sweep, cross))
+    return [start + direction * handle, end - exit_direction * handle]
+
+
+def s_curve_controls(start, start_direction, end, end_direction):
+    chord = end - start
+    length = chord.length()
+    if length == 0 or start_direction.dot(chord) <= 0 or end_direction.dot(chord) >= 0:
+        return []
+    return [
+        [start + start_direction * f * length, end + end_direction * f * length]
+        for f in (0.25, 0.35, 0.5, 0.65, 0.8)
+    ]
+
+
+def smooth_controls(start, end, start_directions, end_directions, min_radius):
+    if start_directions and end_directions:
+        candidates = [
+            controls
+            for d in start_directions
+            for a in end_directions
+            for controls in s_curve_controls(start, d, end, a)
+        ]
+    elif start_directions:
+        candidates = [arc_controls(start, d, end) for d in start_directions]
+    elif end_directions:
+        candidates = [arc_controls(end, a, start) for a in end_directions]
+        candidates = [c if c is None else c[::-1] for c in candidates]
+    else:
+        return []
+    candidates = [c for c in candidates if c is not None]
+    if not candidates:
+        return None
+
+    def score(controls):
+        curve = BezierCurve([start, *controls, end])
+        return min(curve.min_radius, min_radius), -curve.length
+
+    return max(candidates, key=score)
